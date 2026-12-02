@@ -194,6 +194,14 @@ export const sites: Site[] = [
     company: "pepintel",
   },
   {
+    id: "pepintel-compound-reference",
+    label: "Pep Intel compound reference",
+    url: "https://compound-reference-staging.dev40.workers.dev/",
+    stage: "Preview",
+    company: "pepintel",
+    badge: "database",
+  },
+  {
     id: "sugarmenu-staging",
     label: "Sugar Menu",
     url: "https://sugarmenu-staging.dev40.workers.dev/",
