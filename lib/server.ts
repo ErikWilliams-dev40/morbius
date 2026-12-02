@@ -814,11 +814,19 @@ export async function handleMobius(request: Request, env: AppEnv): Promise<Respo
             // (a rotated key), so it is not proof the generation stopped. Releasing the
             // single build slot then needs the same manager confirmation as an
             // uncertain submission.
-            if (data.confirmedStopped !== true)
+            if (data.confirmedStopped !== true) {
+              // Puts the job on the Queue's existing "Resolve" path for a manager.
+              await stmt(
+                env,
+                "UPDATE jobs SET phase='Confirm provider status',error=? WHERE id=? AND status='running'",
+                "The provider no longer reports this build. Confirm in the provider account that it has stopped.",
+                job.id,
+              ).run();
               throw new HttpError(
                 409,
                 "The provider no longer reports this build. Confirm in the provider account that it has stopped before clearing it.",
               );
+            }
             providerMissing = true;
           }
         }

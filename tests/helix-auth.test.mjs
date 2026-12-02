@@ -305,6 +305,11 @@ test("a provider 404 on cancel releases the build slot only with a manager's con
   // A 404 may be a response under another provider project, still generating.
   assert.equal((await cancel("builder@example.test", {})).status, 409);
   assert.equal(status(), "running");
+  // The Queue offers "Resolve", whose dialog sends confirmedStopped, for this phase.
+  assert.equal(
+    f.db.prepare("SELECT phase FROM jobs WHERE id=?").get(job.id).phase,
+    "Confirm provider status",
+  );
   assert.equal((await cancel("builder@example.test", { confirmedStopped: true })).status, 403);
   assert.equal(status(), "running");
   assert.equal((await cancel("manager@example.test", { confirmedStopped: true })).status, 200);
