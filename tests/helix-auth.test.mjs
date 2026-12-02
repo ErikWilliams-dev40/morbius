@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { authenticate, verifyAccessJwt, readAccessConfig } from "../lib/helix/worker/auth.ts";
 import { identifyUser } from "../lib/access.ts";
-import { fixture } from "./fixtures.mjs";
+import { fixture, mockServices } from "./fixtures.mjs";
 
 const instant = 1800000000000;
 async function signer(context, domain) {
@@ -270,4 +270,43 @@ test("staging always requires its own Access identity and company assignment", a
   assert.equal(state.user.mode, "helix");
   assert.deepEqual(state.user.companies, ["terphero"]);
   assert.equal(state.user.capabilities.canManage, false);
+});
+
+test("a provider 404 on cancel releases the build slot only with a manager's confirmation", async (context) => {
+  const f = fixture(context);
+  const project = await f.create();
+  mockServices(context, async (url) =>
+    String(url).endsWith("/cancel")
+      ? new Response(null, { status: 404 })
+      : Response.json({ id: "other-project-response", status: "in_progress" }),
+  );
+  const job = await f.ok(`/projects/${project.id}/enqueue`, { mode: "ai" });
+  await f.ok("/tick", {});
+  const status = () => f.db.prepare("SELECT status FROM jobs WHERE id=?").get(job.id).status;
+  assert.equal(status(), "running");
+
+  const { sign, config } = await signer(context, "cancel-tests.cloudflareaccess.com");
+  Object.assign(f.env, {
+    MOBIUS_AUTH_MODE: "helix",
+    ACCESS_TEAM_DOMAIN: config.teamDomain,
+    ACCESS_AUD: config.aud,
+    MOBIUS_MEMBER_SCOPES: JSON.stringify({
+      "builder@example.test": ["helix"],
+      "manager@example.test": ["helix"],
+    }),
+    PROJECT_CREATOR_EMAILS: "builder@example.test,manager@example.test",
+    MOBIUS_ADMIN_EMAILS: "manager@example.test",
+  });
+  const cancel = async (email, body) =>
+    f.request(`/jobs/${job.id}/cancel`, body, {
+      headers: { "Cf-Access-Jwt-Assertion": await sign({ email }) },
+    });
+
+  // A 404 may be a response under another provider project, still generating.
+  assert.equal((await cancel("builder@example.test", {})).status, 409);
+  assert.equal(status(), "running");
+  assert.equal((await cancel("builder@example.test", { confirmedStopped: true })).status, 403);
+  assert.equal(status(), "running");
+  assert.equal((await cancel("manager@example.test", { confirmedStopped: true })).status, 200);
+  assert.equal(status(), "cancelled");
 });

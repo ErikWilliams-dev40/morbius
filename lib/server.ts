@@ -810,6 +810,15 @@ export async function handleMobius(request: Request, env: AppEnv): Promise<Respo
               throw new HttpError(409, "Cancellation is still being processed. Try again shortly.");
           } catch (error) {
             if (!(error instanceof HttpError && error.providerStatus === 404)) throw error;
+            // A 404 can also mean the response lives under another provider project
+            // (a rotated key), so it is not proof the generation stopped. Releasing the
+            // single build slot then needs the same manager confirmation as an
+            // uncertain submission.
+            if (data.confirmedStopped !== true)
+              throw new HttpError(
+                409,
+                "The provider no longer reports this build. Confirm in the provider account that it has stopped before clearing it.",
+              );
             providerMissing = true;
           }
         }

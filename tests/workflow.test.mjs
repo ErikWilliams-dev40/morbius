@@ -314,6 +314,8 @@ test("provider polling backs off across ticks and clears the error after recover
     });
   });
   const { id } = await f.ok(`/projects/${project.id}/enqueue`, { mode: "ai" });
+  const next = await f.create("Next queued project");
+  const queued = await f.ok(`/projects/${next.id}/enqueue`, { mode: "sample" });
   const jobRow = () => f.db.prepare("SELECT * FROM jobs WHERE id=?").get(id);
   await f.ok("/tick", {});
   const beforeFailure = Date.now();
@@ -323,7 +325,11 @@ test("provider polling backs off across ticks and clears the error after recover
   assert.ok(waiting.error);
   assert.ok(waiting.next_provider_poll_at >= beforeFailure + 60_000);
   await f.ok("/tick", {});
+  await f.ok("/tick", {});
   assert.equal(network.mock.calls.length, 2);
+  // Back-off holds the single build slot: the next request waits its turn.
+  assert.equal(f.db.prepare("SELECT status FROM jobs WHERE id=?").get(queued.id).status, "queued");
+  assert.equal((await f.ok(`/projects/${next.id}`)).versions.length, 0);
   f.db.prepare("UPDATE jobs SET next_provider_poll_at=? WHERE id=?").run(Date.now() - 1, id);
   await f.ok("/tick", {});
   assert.equal(jobRow().phase, "Generating prototype");
@@ -333,7 +339,7 @@ test("provider polling backs off across ticks and clears the error after recover
   assert.equal(jobRow().status, "complete");
 });
 
-test("cancellation retains an uncertain job and releases it once the provider reports it missing", async (context) => {
+test("cancellation retains an uncertain job and releases a missing one only with manager confirmation", async (context) => {
   const f = fixture(context);
   const project = await f.create();
   const next = await f.create("Next queued project");
@@ -348,7 +354,11 @@ test("cancellation retains an uncertain job and releases it once the provider re
   await f.ok("/tick", {});
   assert.equal((await f.request(`/jobs/${job.id}/cancel`, {})).status, 503);
   assert.equal(f.db.prepare("SELECT status FROM jobs WHERE id=?").get(job.id).status, "running");
-  await f.ok(`/jobs/${job.id}/cancel`, {});
+  assert.equal((await f.request(`/jobs/${job.id}/cancel`, {})).status, 409);
+  assert.equal(f.db.prepare("SELECT status FROM jobs WHERE id=?").get(job.id).status, "running");
+  await f.ok("/tick", {});
+  assert.equal((await f.ok(`/projects/${next.id}`)).versions.length, 0);
+  await f.ok(`/jobs/${job.id}/cancel`, { confirmedStopped: true });
   assert.equal(f.db.prepare("SELECT status FROM jobs WHERE id=?").get(job.id).status, "cancelled");
   await f.ok("/tick", {});
   assert.equal((await f.ok(`/projects/${next.id}`)).versions[0].source, "sample");
