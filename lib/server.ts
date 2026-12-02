@@ -52,7 +52,8 @@ export interface AppEnv extends AccessEnv, HelixEnv {
   OPENAI_API_KEY?: string;
   MOBIUS_AI_APPROVED?: string;
 }
-type BuildJob = Job & { provider_id: string | null };
+type BuildJob = Job & { provider_id: string | null; next_provider_poll_at: number | null };
+const PROVIDER_RETRY_MS = 60_000;
 class HttpError extends Error {
   status: number;
   providerStatus?: number;
@@ -332,7 +333,7 @@ async function failJob(env: AppEnv, job: BuildJob, message: string) {
   await env.DB.batch([
     stmt(
       env,
-      "UPDATE jobs SET status='failed',phase='Needs attention',error=?,finished_at=? WHERE id=? AND lease=? AND status='running'",
+      "UPDATE jobs SET status='failed',phase='Needs attention',error=?,finished_at=?,next_provider_poll_at=NULL WHERE id=? AND lease=? AND status='running'",
       message,
       now(),
       job.id,
@@ -372,7 +373,7 @@ export async function tick(env: AppEnv) {
       );
       fresh = !!job;
     }
-    if (!job) return;
+    if (!job || (job.next_provider_poll_at && job.next_provider_poll_at > now())) return;
     const p = await project(env, job.project_id);
     if (fresh)
       await stmt(
@@ -456,7 +457,18 @@ export async function tick(env: AppEnv) {
         job.lease,
       ).run();
       job.provider_id = response.id;
-    } else response = await provider(key, `responses/${encodeURIComponent(job.provider_id)}`);
+    } else {
+      response = await provider(key, `responses/${encodeURIComponent(job.provider_id)}`);
+      if (job.next_provider_poll_at !== null) {
+        await stmt(
+          env,
+          "UPDATE jobs SET phase='Generating prototype',error=NULL,next_provider_poll_at=NULL WHERE id=? AND lease=? AND status='running'",
+          job.id,
+          job.lease,
+        ).run();
+        console.info(JSON.stringify({ event: "mobius_build_provider_recovered", jobId: job.id }));
+      }
+    }
     if (response.status === "completed") {
       generationFinished = true;
       const html =
@@ -504,15 +516,25 @@ export async function tick(env: AppEnv) {
         (job.provider_id && error instanceof HttpError && error.providerStatus === 404)
       )
         await failJob(env, job, message);
-      else if (job.provider_id)
+      else if (job.provider_id) {
+        const retryAt = now() + PROVIDER_RETRY_MS;
         await stmt(
           env,
-          "UPDATE jobs SET error=?,phase='Waiting for provider; retrying' WHERE id=? AND lease=? AND status='running'",
+          "UPDATE jobs SET error=?,phase='Waiting for provider; retrying',next_provider_poll_at=? WHERE id=? AND lease=? AND status='running'",
           message,
+          retryAt,
           job.id,
           job.lease,
         ).run();
-      else if (submitting && !definiteRejection)
+        console.warn(
+          JSON.stringify({
+            event: "mobius_build_provider_retry",
+            jobId: job.id,
+            providerStatus: error instanceof HttpError ? error.providerStatus : undefined,
+            retryAt,
+          }),
+        );
+      } else if (submitting && !definiteRejection)
         await stmt(
           env,
           "UPDATE jobs SET error=?,phase='Confirm provider status' WHERE id=? AND lease=? AND status='running'",
@@ -771,24 +793,30 @@ export async function handleMobius(request: Request, env: AppEnv): Promise<Respo
             409,
             "Confirm in the provider account that this build has stopped before clearing it.",
           );
+        let providerMissing = false;
         if (job.provider_id) {
           if (!env.OPENAI_API_KEY)
             throw new HttpError(
               409,
               "Restore the runtime AI credential before cancelling the provider request.",
             );
-          const response = await provider(
-            env.OPENAI_API_KEY!,
-            `responses/${encodeURIComponent(job.provider_id)}/cancel`,
-            "POST",
-          );
-          if (["queued", "in_progress"].includes(response.status))
-            throw new HttpError(409, "Cancellation is still being processed. Try again shortly.");
+          try {
+            const response = await provider(
+              env.OPENAI_API_KEY,
+              `responses/${encodeURIComponent(job.provider_id)}/cancel`,
+              "POST",
+            );
+            if (["queued", "in_progress"].includes(response.status))
+              throw new HttpError(409, "Cancellation is still being processed. Try again shortly.");
+          } catch (error) {
+            if (!(error instanceof HttpError && error.providerStatus === 404)) throw error;
+            providerMissing = true;
+          }
         }
         await env.DB.batch([
           stmt(
             env,
-            "UPDATE jobs SET status='cancelled',phase='Cancelled',finished_at=? WHERE id=?",
+            "UPDATE jobs SET status='cancelled',phase='Cancelled',finished_at=?,error=NULL,next_provider_poll_at=NULL WHERE id=?",
             now(),
             job.id,
           ),
@@ -801,6 +829,9 @@ export async function handleMobius(request: Request, env: AppEnv): Promise<Respo
           ),
           log(env, job.project_id, "Build request cancelled", user.email),
         ]);
+        console.info(
+          JSON.stringify({ event: "mobius_build_cancelled", jobId: job.id, providerMissing }),
+        );
         return json({ ok: true });
       } finally {
         await releaseLock(env, lock);
@@ -1051,50 +1082,52 @@ export async function handleMobius(request: Request, env: AppEnv): Promise<Respo
         p.id,
       );
       if (!v) throw new HttpError(404, "The selected version does not belong to this project.");
-      if (
-        changes &&
-        ((await latest(env, p.id))?.id !== versionId ||
-          (await one(
-            env,
-            "SELECT id FROM jobs WHERE project_id=? AND status IN ('queued','running')",
-            p.id,
-          )))
-      )
-        throw new HttpError(
-          409,
-          "Request changes on the latest version after the active build finishes.",
-        );
-      const statements = [
-        stmt(
-          env,
-          "INSERT INTO comments(id,project_id,version_id,body,author,created_at) VALUES(?,?,?,?,?,?)",
-          uid(),
-          p.id,
-          v.id,
-          text,
-          user.email,
-          now(),
-        ),
-        log(
-          env,
-          p.id,
-          `${changes ? "Changes requested" : "Feedback added"} on version ${v.number}`,
-          user.email,
-        ),
-      ];
-      if (changes)
-        statements.push(
+      const createdAt = now();
+      const comment = stmt(
+        env,
+        changes
+          ? "INSERT INTO comments(id,project_id,version_id,body,author,created_at) SELECT ?,?,?,?,?,? WHERE changes()>0"
+          : "INSERT INTO comments(id,project_id,version_id,body,author,created_at) VALUES(?,?,?,?,?,?)",
+        uid(),
+        p.id,
+        v.id,
+        text,
+        user.email,
+        createdAt,
+      );
+      if (changes) {
+        const [decision] = await env.DB.batch([
           stmt(
             env,
             "UPDATE projects SET status='changes',approved_version=NULL,updated_at=? WHERE id=? AND ?=(SELECT id FROM versions WHERE project_id=? ORDER BY number DESC LIMIT 1) AND NOT EXISTS(SELECT 1 FROM jobs WHERE project_id=? AND status IN ('queued','running'))",
-            now(),
+            createdAt,
             p.id,
             v.id,
             p.id,
             p.id,
           ),
-        );
-      await env.DB.batch(statements);
+          comment,
+          stmt(
+            env,
+            "INSERT INTO activity(id,project_id,text,actor,created_at) SELECT ?,?,?,?,? WHERE changes()>0",
+            uid(),
+            p.id,
+            `Changes requested on version ${v.number}`,
+            user.email,
+            createdAt,
+          ),
+        ]);
+        if (!decision.meta.changes)
+          throw new HttpError(
+            409,
+            "Refresh the project and request changes on the latest version after the active build finishes.",
+          );
+      } else {
+        await env.DB.batch([
+          comment,
+          log(env, p.id, `Feedback added on version ${v.number}`, user.email),
+        ]);
+      }
       return json({ ok: true });
     }
     if (operation === "approve") {

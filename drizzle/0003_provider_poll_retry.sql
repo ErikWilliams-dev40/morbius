@@ -1,0 +1,1 @@
+ALTER TABLE `jobs` ADD `next_provider_poll_at` integer;
