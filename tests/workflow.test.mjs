@@ -264,3 +264,59 @@ test("an incomplete provider document fails the build without blocking the follo
   await f.ok("/tick", {});
   assert.equal((await f.ok(`/projects/${next.id}`)).versions.length, 1);
 });
+
+test("provider polling backs off across ticks and clears the error after recovery", async (context) => {
+  const f = fixture(context);
+  const project = await f.create();
+  let polls = 0;
+  const network = mockServices(context, async (_url, options) => {
+    if (options.method === "POST") return Response.json({ id: "retry-fixture", status: "queued" });
+    if (options.method === "DELETE") return Response.json({ deleted: true });
+    if (++polls === 1) return new Response(null, { status: 503 });
+    if (polls === 2) return Response.json({ id: "retry-fixture", status: "in_progress" });
+    return Response.json({
+      id: "retry-fixture",
+      status: "completed",
+      output: [{ type: "message", content: [{ type: "output_text", text: html }] }],
+    });
+  });
+  const { id } = await f.ok(`/projects/${project.id}/enqueue`, { mode: "ai" });
+  const jobRow = () => f.db.prepare("SELECT * FROM jobs WHERE id=?").get(id);
+  await f.ok("/tick", {});
+  const beforeFailure = Date.now();
+  await f.ok("/tick", {});
+  const waiting = jobRow();
+  assert.match(waiting.phase, /retrying/);
+  assert.ok(waiting.error);
+  assert.ok(waiting.next_provider_poll_at >= beforeFailure + 60_000);
+  await f.ok("/tick", {});
+  assert.equal(network.mock.calls.length, 2);
+  f.db.prepare("UPDATE jobs SET next_provider_poll_at=? WHERE id=?").run(Date.now() - 1, id);
+  await f.ok("/tick", {});
+  assert.equal(jobRow().phase, "Generating prototype");
+  assert.equal(jobRow().error, null);
+  assert.equal(jobRow().next_provider_poll_at, null);
+  await f.ok("/tick", {});
+  assert.equal(jobRow().status, "complete");
+});
+
+test("cancellation retains an uncertain job and releases it once the provider reports it missing", async (context) => {
+  const f = fixture(context);
+  const project = await f.create();
+  const next = await f.create("Next queued project");
+  let cancels = 0;
+  mockServices(context, async (url) => {
+    if (!String(url).endsWith("/cancel"))
+      return Response.json({ id: "missing-fixture", status: "queued" });
+    return new Response(null, { status: ++cancels === 1 ? 502 : 404 });
+  });
+  const job = await f.ok(`/projects/${project.id}/enqueue`, { mode: "ai" });
+  await f.ok(`/projects/${next.id}/enqueue`, { mode: "sample" });
+  await f.ok("/tick", {});
+  assert.equal((await f.request(`/jobs/${job.id}/cancel`, {})).status, 503);
+  assert.equal(f.db.prepare("SELECT status FROM jobs WHERE id=?").get(job.id).status, "running");
+  await f.ok(`/jobs/${job.id}/cancel`, {});
+  assert.equal(f.db.prepare("SELECT status FROM jobs WHERE id=?").get(job.id).status, "cancelled");
+  await f.ok("/tick", {});
+  assert.equal((await f.ok(`/projects/${next.id}`)).versions[0].source, "sample");
+});
