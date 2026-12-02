@@ -97,7 +97,7 @@ export const companies = [
     initials: "SM",
     color: "#b0377a",
     tint: "#fde6f2",
-    url: "https://sugarmenu-staging.dev40.workers.dev",
+    url: "https://sugarmenu-preview.dev40.workers.dev",
     platform: "Cloudflare Workers",
   },
   {
@@ -202,10 +202,10 @@ export const sites: Site[] = [
     badge: "database",
   },
   {
-    id: "sugarmenu-staging",
+    id: "sugarmenu-preview",
     label: "Sugar Menu",
-    url: "https://sugarmenu-staging.dev40.workers.dev/",
-    stage: "Staging",
+    url: "https://sugarmenu-preview.dev40.workers.dev/",
+    stage: "Preview",
     company: "sugarmenu",
   },
   {
