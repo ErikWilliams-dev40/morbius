@@ -1082,50 +1082,52 @@ export async function handleMobius(request: Request, env: AppEnv): Promise<Respo
         p.id,
       );
       if (!v) throw new HttpError(404, "The selected version does not belong to this project.");
-      if (
-        changes &&
-        ((await latest(env, p.id))?.id !== versionId ||
-          (await one(
-            env,
-            "SELECT id FROM jobs WHERE project_id=? AND status IN ('queued','running')",
-            p.id,
-          )))
-      )
-        throw new HttpError(
-          409,
-          "Request changes on the latest version after the active build finishes.",
-        );
-      const statements = [
-        stmt(
-          env,
-          "INSERT INTO comments(id,project_id,version_id,body,author,created_at) VALUES(?,?,?,?,?,?)",
-          uid(),
-          p.id,
-          v.id,
-          text,
-          user.email,
-          now(),
-        ),
-        log(
-          env,
-          p.id,
-          `${changes ? "Changes requested" : "Feedback added"} on version ${v.number}`,
-          user.email,
-        ),
-      ];
-      if (changes)
-        statements.push(
+      const createdAt = now();
+      const comment = stmt(
+        env,
+        changes
+          ? "INSERT INTO comments(id,project_id,version_id,body,author,created_at) SELECT ?,?,?,?,?,? WHERE changes()>0"
+          : "INSERT INTO comments(id,project_id,version_id,body,author,created_at) VALUES(?,?,?,?,?,?)",
+        uid(),
+        p.id,
+        v.id,
+        text,
+        user.email,
+        createdAt,
+      );
+      if (changes) {
+        const [decision] = await env.DB.batch([
           stmt(
             env,
             "UPDATE projects SET status='changes',approved_version=NULL,updated_at=? WHERE id=? AND ?=(SELECT id FROM versions WHERE project_id=? ORDER BY number DESC LIMIT 1) AND NOT EXISTS(SELECT 1 FROM jobs WHERE project_id=? AND status IN ('queued','running'))",
-            now(),
+            createdAt,
             p.id,
             v.id,
             p.id,
             p.id,
           ),
-        );
-      await env.DB.batch(statements);
+          comment,
+          stmt(
+            env,
+            "INSERT INTO activity(id,project_id,text,actor,created_at) SELECT ?,?,?,?,? WHERE changes()>0",
+            uid(),
+            p.id,
+            `Changes requested on version ${v.number}`,
+            user.email,
+            createdAt,
+          ),
+        ]);
+        if (!decision.meta.changes)
+          throw new HttpError(
+            409,
+            "Refresh the project and request changes on the latest version after the active build finishes.",
+          );
+      } else {
+        await env.DB.batch([
+          comment,
+          log(env, p.id, `Feedback added on version ${v.number}`, user.email),
+        ]);
+      }
       return json({ ok: true });
     }
     if (operation === "approve") {
