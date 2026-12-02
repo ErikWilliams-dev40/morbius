@@ -15,6 +15,8 @@
   "compatibility_date": "2026-09-06",
   "compatibility_flags": ["nodejs_compat"],
   "no_bundle": true,
+  "find_additional_modules": true,
+  "rules": [{ "type": "ESModule", "globs": ["**/*.js", "**/*.mjs"] }],
   "upload_source_maps": true,
   // Workers Logs: keep invocation logs and exceptions so a failing cron or
   // request leaves its error message behind. Inherited by every environment.
@@ -25,13 +27,14 @@
   "env": {
     "staging": {
       "name": "mobius-staging",
+      "account_id": "8441cc5cfd234da96da8cdf090d94658",
       "triggers": { "crons": ["* * * * *"] },
       "images": { "binding": "IMAGES" },
       "d1_databases": [
         {
           "binding": "DB",
           "database_name": "mobius-db-staging",
-          "database_id": "REPLACE_AFTER_PROVISIONING",
+          "database_id": "7a208d18-829f-43e3-947a-b3061515a5a2",
           "migrations_dir": "drizzle",
         },
       ],
