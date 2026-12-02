@@ -65,7 +65,11 @@ test("a company's sites come live first, and the live one is the default", () =>
 
 test("Pep Intel defaults to its main site, not the compound reference", () => {
   assert.equal(primarySiteFor("pepintel")?.id, "pepintel-preview");
-  assert.ok(sitesForCompany("pepintel").some((s) => s.id === "pepintel-compound-reference"));
+  const reference = sitesForCompany("pepintel").find((s) => s.id === "pepintel-compound-reference");
+  assert.equal(reference?.url, "https://compound-reference-staging.dev40.workers.dev/");
+  assert.equal(reference?.badge, "database");
+  assert.equal(reference?.stage, "Preview");
+  assert.equal(siteByUrl(reference.url), reference);
 });
 
 test("a saved reference link resolves to the site it names", () => {
