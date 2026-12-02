@@ -119,6 +119,8 @@ export type Site = {
   stage: SiteStage;
   /** Owning company slot; `null` only for a site with no company yet. */
   company: string | null;
+  /** Replaces the stage in the company card's badge, e.g. "database". */
+  badge?: string;
 };
 const stageOrder: Record<SiteStage, number> = { Live: 0, Staging: 1, Preview: 2 };
 // Every existing website link, one entry per deployment. `companies[].url` is a
@@ -190,6 +192,17 @@ export const sites: Site[] = [
     url: "https://pep-intel.dev40.workers.dev/",
     stage: "Preview",
     company: "pepintel",
+  },
+  {
+    // Cited reference entries for peptide compounds. Its Worker is a staging
+    // deployment, but it is listed as Preview so it sorts after the main Pep
+    // Intel site, which stays the default reference for new Pep Intel requests.
+    id: "pepintel-compound-reference",
+    label: "Pep Intel compound reference",
+    url: "https://compound-reference-staging.dev40.workers.dev/",
+    stage: "Preview",
+    company: "pepintel",
+    badge: "database",
   },
   {
     id: "sugarmenu-preview",
