@@ -55,6 +55,7 @@ export const jobs = sqliteTable(
     error: text("error"),
     lease: text("lease"),
     providerId: text("provider_id"),
+    nextProviderPollAt: integer("next_provider_poll_at"),
     actor: text("actor").notNull(),
     createdAt: integer("created_at").notNull(),
     startedAt: integer("started_at"),

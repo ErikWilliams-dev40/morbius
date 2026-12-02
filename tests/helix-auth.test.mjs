@@ -246,3 +246,28 @@ test("company scopes and separate action permissions protect records, HTML, comm
     403,
   );
 });
+
+test("staging always requires its own Access identity and company assignment", async (context) => {
+  const f = fixture(context);
+  f.env.MOBIUS_DEPLOYMENT = "staging";
+  assert.equal((await f.request("/state")).status, 503);
+
+  const { sign, config } = await signer(context, "staging-tests.cloudflareaccess.com");
+  Object.assign(f.env, {
+    MOBIUS_AUTH_MODE: "open",
+    ACCESS_TEAM_DOMAIN: config.teamDomain,
+    ACCESS_AUD: config.aud,
+    MOBIUS_MEMBER_SCOPES: JSON.stringify({ "reviewer@example.test": ["terphero"] }),
+  });
+  assert.equal((await f.request("/state")).status, 401);
+  const call = async (overrides) =>
+    f.request("/state", undefined, {
+      headers: { "Cf-Access-Jwt-Assertion": await sign(overrides) },
+    });
+  assert.equal((await call({ aud: ["another-app"] })).status, 401);
+  assert.equal((await call({ email: "unassigned@example.test" })).status, 403);
+  const state = await (await call()).json();
+  assert.equal(state.user.mode, "helix");
+  assert.deepEqual(state.user.companies, ["terphero"]);
+  assert.equal(state.user.capabilities.canManage, false);
+});
