@@ -127,6 +127,36 @@ test("Helix authentication never falls back to Sites headers or automatically cr
   );
 });
 
+test("open staging access requires explicit configuration and rejects conflicting Access settings", async (context) => {
+  const request = new Request("https://mobius.test");
+  const user = await identifyUser(request, { MOBIUS_AUTH_MODE: "open" });
+  assert.equal(user.id, "open-workspace");
+  assert.equal(user.mode, "open");
+  assert.equal(user.capabilities.canRequest, true);
+  for (const env of [
+    {},
+    { MOBIUS_AUTH_MODE: "unknown" },
+    { MOBIUS_AUTH_MODE: "helix" },
+    { MOBIUS_AUTH_MODE: "open", ACCESS_TEAM_DOMAIN: "test.cloudflareaccess.com" },
+    { MOBIUS_AUTH_MODE: "open", ACCESS_AUD: "test-audience" },
+  ]) {
+    await assert.rejects(() => identifyUser(request, env), { status: 503 });
+  }
+  const f = fixture(context);
+  f.env.MOBIUS_AUTH_MODE = "open";
+  const headers = { "oai-authenticated-user-id": "", "oai-authenticated-user-email": "" };
+  const created = await f.request(
+    "/projects",
+    { title: "Open staging request", company: "helix", kind: "new", brief: "A sample prototype." },
+    { headers },
+  );
+  assert.equal(created.status, 201);
+  const state = await (await f.request("/state", undefined, { headers })).json();
+  assert.equal(state.access.private, false);
+  assert.equal(state.user.mode, "open");
+  assert.equal(state.projects.length, 1);
+});
+
 test("company scopes and separate action permissions protect records, HTML, comments and queue mutations", async (context) => {
   const f = fixture(context);
   const helix = await f.create();
