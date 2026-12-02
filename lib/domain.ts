@@ -97,7 +97,7 @@ export const companies = [
     initials: "SM",
     color: "#b0377a",
     tint: "#fde6f2",
-    url: "https://sugarmenu-preview.dev40.workers.dev",
+    url: "https://sugarmenu-staging.dev40.workers.dev",
     platform: "Cloudflare Workers",
   },
   {
@@ -194,21 +194,10 @@ export const sites: Site[] = [
     company: "pepintel",
   },
   {
-    // Cited reference entries for peptide compounds. Its Worker is a staging
-    // deployment, but it is listed as Preview so it sorts after the main Pep
-    // Intel site, which stays the default reference for new Pep Intel requests.
-    id: "pepintel-compound-reference",
-    label: "Pep Intel compound reference",
-    url: "https://compound-reference-staging.dev40.workers.dev/",
-    stage: "Preview",
-    company: "pepintel",
-    badge: "database",
-  },
-  {
-    id: "sugarmenu-preview",
+    id: "sugarmenu-staging",
     label: "Sugar Menu",
-    url: "https://sugarmenu-preview.dev40.workers.dev/",
-    stage: "Preview",
+    url: "https://sugarmenu-staging.dev40.workers.dev/",
+    stage: "Staging",
     company: "sugarmenu",
   },
   {
