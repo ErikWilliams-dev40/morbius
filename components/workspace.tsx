@@ -355,7 +355,7 @@ export default function Workspace() {
           <div className="rounded-xl border border-sidebar-border bg-white/[.035] px-3 py-3">
             <div className="flex items-center gap-2 text-sm text-white">
               <ShieldCheck className="size-4 text-blue-300" />
-              Private workspace
+              {state?.access.mode === "open" ? "Open workspace" : "Private workspace"}
             </div>
             <p className="mt-1 text-xs leading-5 text-slate-400">
               Project requests and decisions stay together.
@@ -387,7 +387,7 @@ export default function Workspace() {
           <div className="flex shrink-0 items-center gap-4">
             <span className="hidden items-center gap-1.5 text-sm text-muted-foreground sm:flex">
               <LockKeyhole className="size-3.5" />
-              Private
+              {state?.access.mode === "open" ? "Open access" : "Private"}
             </span>
             <Button
               disabled={!state?.user.capabilities.canRequest}
@@ -2076,7 +2076,12 @@ function Connections({
             name: "Team & external reviewers",
             desc: "Access for authorized staff and email-verified invited reviewers.",
             next: "Staff access follows configured identity, company assignments, and separate action permissions. Project-specific external invitations are still pending.",
-            state: state?.access.mode === "helix" ? "Helix identity" : "Private review",
+            state:
+              state?.access.mode === "open"
+                ? "Open access"
+                : state?.access.mode === "helix"
+                  ? "Helix identity"
+                  : "Private review",
           },
         ].map((c) => (
           <section key={c.name} className="panel p-6">
