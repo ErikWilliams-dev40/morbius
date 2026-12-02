@@ -61,7 +61,7 @@ const worker = {
   },
 
   /**
-   * Cron entry (see `triggers.crons` in vite.config.ts). Advances the build
+   * Cron entry (see `triggers.crons` in wrangler.jsonc). Advances the build
    * queue so prototypes keep building while no workspace is open in a browser.
    */
   async scheduled(_event: ScheduledEvent, env: Env): Promise<void> {

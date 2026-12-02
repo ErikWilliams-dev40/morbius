@@ -11,12 +11,9 @@ const { d1, r2 } = hostingConfig;
 // macOS Seatbelt blocks FSEvents, so Codex previews need polling for HMR.
 const isCodexSeatbeltSandbox = process.env.CODEX_SANDBOX === "seatbelt";
 
+const workerEntry = { main: "./worker/index.ts" };
 const localBindingConfig = {
-  main: "./worker/index.ts",
-  compatibility_flags: ["nodejs_compat"],
-  // Continuous queue scheduling: the Worker's `scheduled` handler advances the
-  // build queue so prototypes keep building while no workspace is open.
-  triggers: { crons: ["* * * * *"] },
+  ...workerEntry,
   d1_databases: d1
     ? [
         {
@@ -60,7 +57,7 @@ export default defineConfig(async () => {
       cloudflare({
         viteEnvironment: { name: "rsc", childEnvironments: ["ssr"] },
         inspectorPort: false,
-        config: localBindingConfig,
+        config: process.env.CLOUDFLARE_ENV ? workerEntry : localBindingConfig,
       }),
     ],
   };
