@@ -115,6 +115,39 @@ test("cross-project feedback and approval reject a version from another project"
   assert.equal((await f.ok(`/projects/${p2.id}`)).comments.length, 0);
 });
 
+test("a revision that wins the race creates no stale review decision entries", async (context) => {
+  const f = fixture(context);
+  const project = await f.create();
+  const path = `/projects/${project.id}`;
+  const original = await f.ok(`${path}/upload`, { html, label: "Original" });
+  const batch = f.env.DB.batch.bind(f.env.DB);
+  let revised;
+  f.env.DB.batch = async (statements) => {
+    f.env.DB.batch = batch;
+    revised = await f.ok(`${path}/upload`, { html, label: "Concurrent revision" });
+    return batch(statements);
+  };
+
+  const stale = await f.request(`${path}/feedback`, {
+    versionId: original.id,
+    body: "Please change the original layout",
+    changes: true,
+  });
+  assert.equal(stale.status, 409);
+  assert.match((await stale.json()).error, /Refresh the project/);
+  const detail = await f.ok(path);
+  assert.equal(detail.versions[0].id, revised.id);
+  assert.equal(detail.project.status, "review");
+  assert.equal(detail.comments.length, 0);
+  assert.equal(
+    detail.activity.some((entry) => entry.text.includes("Changes requested")),
+    false,
+  );
+
+  await f.ok(`${path}/feedback`, { versionId: original.id, body: "Historical feedback" });
+  assert.equal((await f.ok(path)).comments[0].version_id, original.id);
+});
+
 test("queue locks serialize concurrent ticks, reject duplicate requests, and label sample output", async (context) => {
   const f = fixture(context);
   const p1 = await f.create();
