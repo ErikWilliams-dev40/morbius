@@ -9,6 +9,9 @@
     "install:ci": "bash scripts/install-ci.sh",
     "dev": "WRANGLER_LOG_PATH=.wrangler/wrangler.log vite",
     "build": "bash scripts/build-verified.sh",
+    "build:staging": "CLOUDFLARE_ENV=staging npm run build",
+    "check:staging": "node scripts/check-staging.mjs",
+    "dry-run:staging": "npm run check:staging && wrangler deploy --config dist/server/wrangler.json --dry-run",
     "start": "WRANGLER_LOG_PATH=.wrangler/wrangler.log vinext start",
     "test": "npm run build && node --test tests/*.test.mjs",
     "lint": "bash scripts/sites-env.sh -- eslint . --ignore-pattern dist --ignore-pattern .next",
@@ -19,9 +22,9 @@
     "format:check": "prettier . --check",
     "test:workflow": "node --test tests/workflow.test.mjs",
     "test:built": "node --test tests/*.test.mjs",
-    "db:migrate:staging": "wrangler d1 migrations apply mobius-db-staging --remote --env staging --config wrangler.jsonc",
+    "db:migrate:staging": "npm run check:staging -- --verify-access && wrangler d1 migrations apply mobius-db-staging --remote --config dist/server/wrangler.json",
     "db:migrate:production": "wrangler d1 migrations apply mobius-db-production --remote --env production --config wrangler.jsonc",
-    "deploy:staging": "wrangler deploy --env staging --config wrangler.jsonc",
+    "deploy:staging": "npm run check:staging -- --verify-access && wrangler deploy --config dist/server/wrangler.json",
     "deploy:production": "wrangler deploy --env production --config wrangler.jsonc"
   },
   "dependencies": {

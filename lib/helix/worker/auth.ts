@@ -90,7 +90,7 @@ async function fetchKeys(teamDomain: string, now: number): Promise<Jwk[]> {
     const response = await fetch(`https://${teamDomain}/cdn-cgi/access/certs`, {
       signal: controller.signal,
       headers: { Accept: "application/json" },
-      redirect: "error",
+      redirect: "manual",
     });
     if (!response.ok) return [];
     const body = (await response.json()) as { keys?: Jwk[] };

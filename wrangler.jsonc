@@ -1,12 +1,12 @@
 {
   "$schema": "node_modules/wrangler/config-schema.json",
   // Deploy configuration for the Cloudflare Workers host (decided 2026-09-06).
-  // The `database_id` values below are PLACEHOLDERS on purpose: a technical
-  // admin replaces REPLACE_AFTER_PROVISIONING with the real D1 IDs after
-  // per-environment provisioning (README, "The blocking dependencies") and
-  // records the result in .helix/project.json. The deploy workflows refuse to
-  // run while any placeholder remains — a deploy that "succeeds" against
-  // unprovisioned resources is exactly the false green this pipeline forbids.
+  // A technical admin provisions each environment separately and records the
+  // verified resources in .helix/project.json. Production's `database_id` stays
+  // a PLACEHOLDER until then, and the production and rollback workflows refuse
+  // to run while it remains. Staging validates the bindings in its generated
+  // package (scripts/check-staging.mjs) and verifies Access before touching
+  // remote data.
   // Runtime configuration (MOBIUS_*, ACCESS_*, OPENAI_API_KEY,
   // HELIX_GITHUB_READ_TOKEN, HELIX_GITHUB_WRITE_TOKEN) is set per environment
   // with `wrangler secret put`, never committed here.
@@ -28,6 +28,10 @@
     "staging": {
       "name": "mobius-staging",
       "account_id": "8441cc5cfd234da96da8cdf090d94658",
+      "preview_urls": false,
+      // Forces Helix sign-in on staging whatever MOBIUS_AUTH_MODE says.
+      "vars": { "MOBIUS_DEPLOYMENT": "staging" },
+      "secrets": { "required": ["ACCESS_TEAM_DOMAIN", "ACCESS_AUD", "MOBIUS_MEMBER_SCOPES"] },
       "triggers": { "crons": ["* * * * *"] },
       "images": { "binding": "IMAGES" },
       "d1_databases": [

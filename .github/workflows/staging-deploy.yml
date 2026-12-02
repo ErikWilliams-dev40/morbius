@@ -2,9 +2,8 @@ name: Staging deploy (reusable)
 
 # Real staging deploy: Cloudflare Workers via the Wrangler CLI — a pinned CLI
 # dependency, not a third-party action (docs/RECOMMENDED_ACTIONS.md). The step
-# below fails at an explicit provisioning gate until the per-environment
-# Cloudflare resources exist; wrangler.jsonc carries placeholders until a
-# technical admin records the real identifiers.
+# below verifies the staging package and checks that Cloudflare Access covers
+# the staging hostname before touching the staging database.
 #
 # Reusable workflow: it is called by another workflow, never triggered directly.
 # Called by: .github/workflows/deploy.yml
@@ -124,13 +123,6 @@ jobs:
         run: |
           set -euo pipefail
 
-          if grep -q "REPLACE_AFTER_PROVISIONING" wrangler.jsonc; then
-            echo "::error title=Provisioning incomplete::wrangler.jsonc still contains REPLACE_AFTER_PROVISIONING identifiers."
-            echo "Per-environment Cloudflare provisioning is not recorded yet; see README →"
-            echo "'The blocking dependencies'. A technical admin replaces the placeholders"
-            echo "and records the result in .helix/project.json before this step can run."
-            exit 1
-          fi
           if [ -z "${CLOUDFLARE_API_TOKEN:-}" ] || [ -z "${CLOUDFLARE_ACCOUNT_ID:-}" ]; then
             echo "::error title=Deploy credential missing::Set CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID secrets on the staging Environment."
             exit 1
@@ -141,8 +133,10 @@ jobs:
           fi
 
           npm ci
-          npm run build
+          npm run build:staging
+          npm run dry-run:staging
           npm run db:migrate:staging
           npm run deploy:staging
+          npm run check:staging -- --verify-access
           echo "url=$DEPLOY_BASE_URL" >> "$GITHUB_OUTPUT"
       # ──────────────────────────────────────────────────────────────────────

@@ -3,6 +3,7 @@ import { authenticate, readAccessConfig, parseEmailAllowlist } from "./helix/wor
 
 export interface AccessEnv {
   MOBIUS_AUTH_MODE?: string;
+  MOBIUS_DEPLOYMENT?: string;
   MOBIUS_REVIEW_OWNER_ID?: string;
   ACCESS_TEAM_DOMAIN?: string;
   ACCESS_AUD?: string;
@@ -55,8 +56,11 @@ export function parseAssignments(raw?: string): Record<string, string[]> {
 }
 
 export async function identifyUser(request: Request, env: AccessEnv): Promise<User> {
+  // Staging is committed as a Helix deployment in wrangler.jsonc, so a runtime
+  // MOBIUS_AUTH_MODE secret cannot switch it to open or single-owner access.
+  const mode = env.MOBIUS_DEPLOYMENT === "staging" ? "helix" : env.MOBIUS_AUTH_MODE;
   // Explicitly enabled for open staging workspaces; never an authentication fallback.
-  if (env.MOBIUS_AUTH_MODE === "open") {
+  if (mode === "open") {
     if (env.ACCESS_TEAM_DOMAIN || env.ACCESS_AUD)
       throw new AccessError(
         503,
@@ -79,7 +83,7 @@ export async function identifyUser(request: Request, env: AccessEnv): Promise<Us
   }
   // A private Sites review is a separately configured deployment, never a fallback
   // from failed Helix authentication. Its owner must be assigned before first use.
-  if (env.MOBIUS_AUTH_MODE === "sites_owner") {
+  if (mode === "sites_owner") {
     if (env.ACCESS_TEAM_DOMAIN || env.ACCESS_AUD || !env.MOBIUS_REVIEW_OWNER_ID)
       throw new AccessError(503, "The private review identity configuration needs attention.");
     const id = request.headers.get("oai-authenticated-user-id");
@@ -102,7 +106,7 @@ export async function identifyUser(request: Request, env: AccessEnv): Promise<Us
       },
     };
   }
-  if (env.MOBIUS_AUTH_MODE !== "helix")
+  if (mode !== "helix")
     throw new AccessError(503, "Ask your technical admin to configure Mobius sign-in.");
   const result = await authenticate(request, readAccessConfig(env));
   if (!result.ok)
