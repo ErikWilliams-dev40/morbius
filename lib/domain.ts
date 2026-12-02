@@ -331,7 +331,7 @@ export type WorkspaceState = {
   jobs: Job[];
   activity: Activity[];
   ai: { configured: boolean; model: string };
-  access: { private: boolean; externalReviewers: boolean; mode: "helix" | "sites_owner" };
+  access: { private: boolean; externalReviewers: boolean; mode: User["mode"] };
   helix: { configured: boolean };
 };
 export type ProjectDetail = {
