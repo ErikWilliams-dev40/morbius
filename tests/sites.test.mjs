@@ -63,6 +63,11 @@ test("a company's sites come live first, and the live one is the default", () =>
   }
 });
 
+test("Pep Intel defaults to its main site, not the compound reference", () => {
+  assert.equal(primarySiteFor("pepintel")?.id, "pepintel-preview");
+  assert.ok(sitesForCompany("pepintel").some((s) => s.id === "pepintel-compound-reference"));
+});
+
 test("a saved reference link resolves to the site it names", () => {
   assert.equal(siteByUrl("https://houseofhelixpeptides.com")?.id, "helix-live");
   assert.equal(siteByUrl("https://HOUSEOFHELIXPEPTIDES.COM/")?.id, "helix-live");

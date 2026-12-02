@@ -736,7 +736,7 @@ export default function Workspace() {
                                 className="flex items-start gap-2 break-all text-sm text-primary"
                               >
                                 <span className="mt-0.5 shrink-0 rounded bg-secondary px-1.5 py-0.5 text-[0.7rem] font-medium uppercase tracking-wide text-muted-foreground">
-                                  {s.stage}
+                                  {s.badge ?? s.stage}
                                 </span>
                                 {s.url.replace("https://", "").replace(/\/$/, "")}
                                 <ExternalLink className="mt-0.5 size-3 shrink-0" />
