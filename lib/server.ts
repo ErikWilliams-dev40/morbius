@@ -659,7 +659,7 @@ export async function handleMobius(request: Request, env: AppEnv): Promise<Respo
         jobs,
         activity,
         ai: { configured: config.configured, model: config.model },
-        access: { private: true, externalReviewers: false, mode: user.mode },
+        access: { private: user.mode !== "open", externalReviewers: false, mode: user.mode },
         helix: { configured: githubConfigured(env) },
       });
     }
