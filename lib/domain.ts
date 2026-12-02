@@ -110,6 +110,16 @@ export const companies = [
     url: "https://terp-hero-staging.dev40.workers.dev",
     platform: "Cloudflare Workers",
   },
+  {
+    id: "cognivault",
+    name: "Cogni-Vault",
+    short: "Cogni-Vault",
+    initials: "CV",
+    color: "#0e7490",
+    tint: "#e0f4f8",
+    url: "https://data-bank-staging.dev40.workers.dev",
+    platform: "Cloudflare Workers",
+  },
 ] as const;
 export type SiteStage = "Live" | "Staging" | "Preview";
 export type Site = {
@@ -214,6 +224,14 @@ export const sites: Site[] = [
     url: "https://terp-hero-staging.dev40.workers.dev/",
     stage: "Staging",
     company: "terphero",
+  },
+  {
+    id: "cognivault-staging",
+    label: "Cogni-Vault",
+    url: "https://data-bank-staging.dev40.workers.dev/",
+    stage: "Staging",
+    company: "cognivault",
+    badge: "database",
   },
 ];
 /** A site URL without its trailing slash, lowercased, for comparison. */
