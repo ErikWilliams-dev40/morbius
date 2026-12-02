@@ -156,88 +156,168 @@ const nav = [
   { id: "connections", label: "Connections", icon: Plug },
 ];
 
+function WorkspaceError({
+  error,
+  onRetry,
+  onDismiss,
+}: {
+  error: ApiError;
+  onRetry?: () => void;
+  onDismiss?: () => void;
+}) {
+  return (
+    <div
+      role="alert"
+      className="mb-5 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-red-800"
+    >
+      <span>{error.message}</span>
+      <div className="flex flex-wrap items-center gap-2">
+        {error.status === 401 && (
+          <Button variant="ghost" size="sm" asChild>
+            <a href="" target="_blank" rel="noopener">
+              Sign in
+            </a>
+          </Button>
+        )}
+        {onRetry && (
+          <Button variant="ghost" size="sm" onClick={onRetry}>
+            Retry
+          </Button>
+        )}
+        {onDismiss && (
+          <Button variant="ghost" size="sm" onClick={onDismiss}>
+            Dismiss
+          </Button>
+        )}
+      </div>
+    </div>
+  );
+}
+
 export default function Workspace() {
   const [state, setState] = useState<WorkspaceState | null>(null);
   const [view, setView] = useState("projects");
   const [selected, setSelected] = useState<string | null>(null);
   const [detail, setDetail] = useState<ProjectDetail | null>(null);
-  const [detailError, setDetailError] = useState("");
+  const [detailError, setDetailError] = useState<ApiError | null>(null);
   const [company, setCompany] = useState("all");
   const [filter, setFilter] = useState("all");
   const [search, setSearch] = useState("");
   const [newOpen, setNewOpen] = useState(false);
-  const [error, setError] = useState("");
+  const [loadError, setLoadError] = useState<ApiError | null>(null);
+  const [actionError, setActionError] = useState<ApiError | null>(null);
+  const [queueError, setQueueError] = useState<ApiError | null>(null);
   const [notice, setNotice] = useState("");
   const [busy, setBusy] = useState(false);
   const ticking = useRef(false);
   const selectedRef = useRef<string | null>(null);
-  const mounted = useRef(true);
+  const refreshVersion = useRef(0);
+  const inFlight = useRef<AbortController | null>(null);
+  const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const hasJobs = useRef(false);
+  const mounted = useRef(false);
 
-  const refresh = useCallback(async () => {
+  const refresh = useCallback(async function refresh(force = false) {
+    clearTimeout(timer.current);
+    if (!mounted.current || document.visibilityState !== "visible") return;
+    if (force) refreshVersion.current++;
+    if (inFlight.current) {
+      if (force) inFlight.current.abort();
+      return;
+    }
+
+    const version = refreshVersion.current;
+    const id = selectedRef.current;
+    const controller = new AbortController();
+    inFlight.current = controller;
     try {
-      const next = await api<WorkspaceState>("/state");
-      if (mounted.current) {
-        setState(next);
-        setError("");
-      }
-    } catch (e) {
-      if (mounted.current) {
-        setError((e as Error).message);
-        if (e instanceof ApiError && [401, 403].includes(e.status)) {
+      const [workspace, project] = await Promise.allSettled([
+        api<WorkspaceState>("/state", undefined, controller.signal),
+        id ? api<ProjectDetail>(`/projects/${id}`, undefined, controller.signal) : null,
+      ]);
+      if (controller.signal.aborted || version !== refreshVersion.current) return;
+
+      if (workspace.status === "rejected") {
+        const error = workspace.reason as ApiError;
+        setLoadError(error);
+        if ([401, 403].includes(error.status)) {
           setState(null);
           setDetail(null);
+          setDetailError(null);
+          hasJobs.current = false;
+        }
+        return;
+      }
+      const next = workspace.value;
+      setState(next);
+      setLoadError(null);
+
+      if (project.status === "fulfilled") {
+        setDetail(project.value);
+        setDetailError(null);
+      } else {
+        const error = project.reason as ApiError;
+        setDetailError(error);
+        if ([401, 403, 404].includes(error.status)) setDetail(null);
+      }
+
+      hasJobs.current = next.jobs.some(
+        (job) => job.status === "queued" || job.status === "running",
+      );
+      if (hasJobs.current && !ticking.current && document.visibilityState === "visible") {
+        ticking.current = true;
+        void api("/tick", {})
+          .then(
+            () => {
+              if (mounted.current) setQueueError(null);
+            },
+            (error: ApiError) => {
+              if (mounted.current) setQueueError(error);
+            },
+          )
+          .finally(() => {
+            ticking.current = false;
+          });
+      } else if (!hasJobs.current) {
+        setQueueError(null);
+      }
+    } finally {
+      if (inFlight.current === controller) {
+        inFlight.current = null;
+        if (mounted.current && document.visibilityState === "visible") {
+          if (version !== refreshVersion.current) void refresh();
+          else timer.current = setTimeout(() => void refresh(), hasJobs.current ? 5000 : 30_000);
         }
       }
     }
   }, []);
-  const refreshDetail = useCallback(async (id: string) => {
-    try {
-      const next = await api<ProjectDetail>(`/projects/${id}`);
-      if (selectedRef.current === id) {
-        setDetail(next);
-        setDetailError("");
-      }
-    } catch (e) {
-      if (selectedRef.current === id) {
-        setDetailError((e as Error).message);
-        if (e instanceof ApiError && [401, 403, 404].includes(e.status)) setDetail(null);
-      }
-    }
-  }, []);
+
   useEffect(() => {
     mounted.current = true;
-    async function initialize() {
-      await refresh();
-      const id = new URLSearchParams(window.location.search).get("project");
-      if (id) {
-        setSelected(id);
-        selectedRef.current = id;
-        await refreshDetail(id);
-      }
-    }
-    void initialize();
-    const timer = setInterval(() => {
+    const id = new URLSearchParams(window.location.search).get("project");
+    selectedRef.current = id;
+    let disposed = false;
+    void Promise.resolve().then(() => {
+      if (disposed) return;
+      setSelected(id);
       void refresh();
-      if (selectedRef.current) void refreshDetail(selectedRef.current);
-    }, 5000);
+    });
+    function resume() {
+      if (document.visibilityState === "visible") void refresh();
+      else clearTimeout(timer.current);
+    }
+    document.addEventListener("visibilitychange", resume);
+    window.addEventListener("focus", resume);
     return () => {
+      disposed = true;
       mounted.current = false;
-      clearInterval(timer);
+      clearTimeout(timer.current);
+      inFlight.current?.abort();
+      inFlight.current = null;
+      document.removeEventListener("visibilitychange", resume);
+      window.removeEventListener("focus", resume);
     };
-  }, [refresh, refreshDetail]);
-  useEffect(() => {
-    if (
-      !state?.jobs.some((j) => j.status === "queued" || j.status === "running") ||
-      ticking.current
-    )
-      return;
-    ticking.current = true;
-    void api("/tick", {})
-      .catch((e) => setError((e as Error).message))
-      .finally(() => {
-        ticking.current = false;
-      });
-  }, [state]);
+  }, [refresh]);
   useEffect(() => {
     if (!notice) return;
     const t = setTimeout(() => setNotice(""), 6000);
@@ -247,27 +327,30 @@ export default function Workspace() {
     setView(next);
     setSelected(null);
     selectedRef.current = null;
-    setDetailError("");
+    setDetail(null);
+    setDetailError(null);
     window.history.replaceState({}, "", "/");
+    void refresh(true);
   }
   function openProject(id: string) {
     setSelected(id);
     selectedRef.current = id;
-    setDetailError("");
+    setDetail(null);
+    setDetailError(null);
     setView("projects");
-    void refreshDetail(id);
+    void refresh(true);
     window.history.replaceState({}, "", `/?project=${id}`);
   }
   async function action(path: string, data: unknown, message: string) {
     setBusy(true);
+    setActionError(null);
     try {
       await api(path, data);
       setNotice(message);
-      await refresh();
-      if (selectedRef.current) await refreshDetail(selectedRef.current);
+      void refresh(true);
       return true;
-    } catch (e) {
-      setError((e as Error).message);
+    } catch (error) {
+      setActionError(error as ApiError);
       return false;
     } finally {
       setBusy(false);
@@ -400,23 +483,13 @@ export default function Workspace() {
           </div>
         </header>
         <div className="mx-auto w-full max-w-[1550px] px-5 py-7 md:px-9 md:py-9">
-          {error && (
-            <div
-              role="alert"
-              className="mb-5 flex items-start justify-between gap-3 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-red-800"
-            >
-              <span>{error}</span>
-              <Button
-                variant="ghost"
-                size="sm"
-                onClick={() => {
-                  void refresh();
-                  if (selected) void refreshDetail(selected);
-                }}
-              >
-                Retry
-              </Button>
-            </div>
+          {loadError && <WorkspaceError error={loadError} onRetry={() => void refresh(true)} />}
+          {detailError && <WorkspaceError error={detailError} onRetry={() => void refresh(true)} />}
+          {queueError && !loadError && (
+            <WorkspaceError error={queueError} onRetry={() => void refresh(true)} />
+          )}
+          {actionError && (
+            <WorkspaceError error={actionError} onDismiss={() => setActionError(null)} />
           )}
           {notice && (
             <div
@@ -442,13 +515,15 @@ export default function Workspace() {
                 onBack={() => go("projects")}
                 action={action}
                 onConnections={() => go("connections")}
-                onRefresh={() => {
-                  if (selectedRef.current) void refreshDetail(selectedRef.current);
-                }}
+                onRefresh={() => void refresh(true)}
               />
             ) : (
               <div className="panel p-10 text-center">
-                {detailError || (
+                {detailError || loadError ? (
+                  <Button variant="outline" onClick={() => go("projects")}>
+                    Back to projects
+                  </Button>
+                ) : (
                   <span className="inline-flex items-center gap-3 text-muted-foreground">
                     <Loader2 className="size-5 animate-spin" />
                     Loading project…
@@ -622,7 +697,7 @@ export default function Workspace() {
                           </TabsList>
                         </Tabs>
                       </div>
-                      {!state && !error ? (
+                      {!state && !loadError ? (
                         <div className="p-12 text-center text-muted-foreground">
                           Loading your workspace…
                         </div>
@@ -1807,9 +1882,8 @@ function Queue({
       <div className="flex items-start gap-3 rounded-xl border border-blue-200 bg-blue-50 p-4">
         <CircleHelp className="mt-0.5 size-5 shrink-0 text-primary" />
         <p className="text-sm leading-6 text-muted-foreground">
-          Mobius processes one build at a time while this workspace is open. AI work already
-          submitted continues with the provider; reopening Mobius collects the result and advances
-          the queue. Continuous scheduling will be connected with your agent host.
+          Mobius processes one build at a time. The queue keeps moving when you close the workspace,
+          and you can reopen it to check progress.
         </p>
       </div>
       <section className="panel overflow-hidden">
