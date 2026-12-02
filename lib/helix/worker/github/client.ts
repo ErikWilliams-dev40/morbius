@@ -189,7 +189,7 @@ export class GitHubClient {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), timeoutMs ?? this.#timeoutMs);
     try {
-      return await fetch(url, { ...init, signal: controller.signal, redirect: "error" });
+      return await fetch(url, { ...init, signal: controller.signal, redirect: "manual" });
     } catch (cause) {
       // `cause` is deliberately not inspected beyond abort detection and never logged.
       if (cause instanceof Error && cause.name === "AbortError") {
