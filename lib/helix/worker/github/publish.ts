@@ -59,7 +59,7 @@ export async function publishIssueComment(
       },
       body: JSON.stringify({ body }),
       signal: controller.signal,
-      redirect: "error",
+      redirect: "manual",
     });
   } catch (cause) {
     // `cause` is never inspected beyond abort detection and never logged.
